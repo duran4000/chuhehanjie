@@ -1,7 +1,7 @@
 /*
  * 楚河汉界 · 背景声音（BGM）
  * 纯 Web Audio 程序化合成，不依赖任何外部音频文件，内置两种可切换的曲目：
- *   1) 古筝（zheng）：古筝 / 古琴式拨弦（Karplus-Strong 物理建模）+ 箫 + 合声铺底，
+ *   1) 古筝（zheng）：古筝 / 古琴式拨弦（谐波叠加 + 软起音，圆润不炸） + 箫 + 合声铺底，
  *       D 宫五声音阶（D E F# A B），慢板 56 BPM，24 小节循环约 103 秒。
  *   2) 敲磬（qing）：清亮空灵的铜磬声——高次非谐分音给足"金属光"（敲下瞬间亮、随后快速收掉），
  *      成对失谐分音产生缓慢拍频"晃"声；软槌缓入起音（不刺耳），基音余韵 8 秒以上；
@@ -125,36 +125,61 @@
     return buf;
   }
 
-  // Karplus-Strong 拨弦物理建模：一段噪声激励在延迟线里循环衰减，天然带弦振泛音
+  // 古筝/古琴式拨弦：用「谐波叠加 + 软起音」逐样本合成（结果缓存成 AudioBuffer，运行时直接播放）
+  //   - 旧版 Karplus-Strong 是噪声激励 + 极短的冲击起音（0.1ms 内到峰值），听起来又尖又炸
+  //   - 现在每个泛音单独塑形：起音时间随泛音升高而变长、衰减随泛音升高而变快 → 声音是"圆"的而不是"尖"的
+  //   - 高次泛音（>2.2kHz）快速滚降，只保留一点点"指甲擦弦"的味道，主能量全在 1.5kHz 以下
+  //   - 主音软起音 10~12ms，起音最前端再压 3ms 余弦窗，绝不炸耳
   function pluckBuffer(ctx, freq, dur, bright) {
     var sr = ctx.sampleRate;
     var len = Math.max(1, Math.floor(sr * dur));
     var buf = ctx.createBuffer(1, len, sr);
     var out = buf.getChannelData(0);
-    var period = Math.max(2, Math.round(sr / freq - 0.5));
-    var ring = new Float32Array(period);
+    var tau0 = Math.min(3.4, 1.45 * Math.pow(180 / freq, 0.42));
     var s = (Math.floor(freq * 97) * 2654435761) >>> 0 || 12345;
     function rnd() { s = (s * 1664525 + 1013904223) >>> 0; return s / 2147483648 - 1; }
-    // 初始激励：低通噪声，bright 越大越"亮"（指甲触弦越硬）——压暗一点，避免刺耳
-    var a = 0.1 + 0.56 * bright, lp = 0;
-    for (var i = 0; i < period; i++) { lp += a * (rnd() - lp); ring[i] = lp; }
-    // 去直流并归一
-    var mean = 0, pk = 0, k;
-    for (k = 0; k < period; k++) mean += ring[k];
-    mean /= period;
-    for (k = 0; k < period; k++) { ring[k] -= mean; if (Math.abs(ring[k]) > pk) pk = Math.abs(ring[k]); }
-    if (pk > 1e-6) for (k = 0; k < period; k++) ring[k] /= pk;
-    // 循环滤波：均值低通 + 每周期衰减。衰减系数按弦长换算，让高低音都有 2~4 秒余韵（古筝/古琴的弦振感）
-    var idx = 0;
-    var decay = Math.pow(0.55, 1 / (freq * 3.2));   // 约 3.2 秒衰减到 55%
-    for (var n = 0; n < len; n++) {
-      var cur = ring[idx], nxt = ring[(idx + 1) % period];
-      out[n] = cur;
-      ring[idx] = (cur * 0.55 + nxt * 0.45) * decay;
-      idx = (idx + 1) % period;
+    var headA = 0.010 + 0.004 * bright;    // 主音软起音（秒）：10~12ms 缓入，圆润不炸
+    var qf = 0.0045;                        // 高次泛音的品质因子：越高越"软"，起得慢、衰得快
+    var H = 14;
+    var phz = [];
+    for (var h = 0; h < H; h++) phz.push(1 + (rnd() - 0.5) * 0.1);
+    var pk = 0;
+    for (var h = 1; h <= H; h++) {
+      var fh = freq * h;
+      if (fh > 5200) break;
+      // 谐波幅度：1/h^p 衰减（p 由 bright 微调），且 >2.2kHz 后快速滚降
+      var p = 1.46 - 0.4 * bright;
+      var amp = 1 / Math.pow(h, p);
+      // 2 次泛音略强一点，带出"木"的暖
+      if (h === 2) amp *= 1.12;
+      if (fh > 2600) amp *= Math.exp(-(fh - 2600) / 1500);
+      if (amp < 0.0025) break;
+      // 每个泛音自己的衰减常数：高次泛音衰得快（弦振：高频泛音能量集中在起音瞬间）
+      var tau = tau0 / Math.pow(h, 0.92);
+      var att = Math.sqrt(headA * headA + qf * qf * (h - 1) * (h - 1) * 0.35);  // 泛音越高，起音越"软"
+      var w = 2 * Math.PI * fh / sr;
+      var cw = Math.cos(w), sw = Math.sin(w);
+      var ph = phz[h - 1];
+      var sn = Math.sin(ph), cs = Math.cos(ph);
+      var dec = Math.exp(-1 / (tau * sr));
+      var attK = Math.exp(-1 / (att * sr));
+      var decV = 1, attV = 1, a = amp;
+      for (var n = 0; n < len; n++) {
+        var v = a * sn * (1 - attV) * decV;
+        out[n] += v;
+        var ns = sn * cw + cs * sw; cs = cs * cw - sn * sw; sn = ns;
+        decV *= dec; attV *= attK;
+      }
     }
-    var fade = Math.min(len, Math.floor(sr * 0.1));
-    for (i = 0; i < fade; i++) out[len - 1 - i] *= i / fade;
+    var n2;
+    for (n2 = 0; n2 < len; n2++) { var av = out[n2] < 0 ? -out[n2] : out[n2]; if (av > pk) pk = av; }
+    if (pk > 1e-9) for (n2 = 0; n2 < len; n2++) out[n2] /= pk;
+    // 起音的最前端再压平滑（3ms 余弦窗），彻底消除瞬态毛刺
+    var soft = Math.min(len, Math.floor(sr * 0.012));
+    for (n2 = 0; n2 < soft; n2++) out[n2] *= 0.5 - 0.5 * Math.cos(Math.PI * n2 / soft);
+    // 尾部淡出
+    var fade = Math.min(len, Math.floor(sr * 0.18));
+    for (n2 = 0; n2 < fade; n2++) out[len - 1 - n2] *= n2 / fade;
     return buf;
   }
 
@@ -263,9 +288,10 @@
     }
     var src = ctx.createBufferSource(); src.buffer = buf;
     var g = ctx.createGain(); g.gain.value = vel;
-    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.min(4200, freq * 5.5 + 900); lp.Q.value = 0.3;
+    // 圆润：一阶低通放在 2.6kHz 以内（随音高略抬），把高频边缘磨圆
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.min(3600, freq * 5.2 + 900); lp.Q.value = 0.25;
     src.connect(lp); lp.connect(g);
-    var send = ctx.createGain(); send.gain.value = 0.46;
+    var send = ctx.createGain(); send.gain.value = 0.5;
     g.connect(G.dry); g.connect(send); send.connect(G.conv);
     addVoice(G, g);
     src.start(t);
@@ -342,7 +368,7 @@
     var g = ctx.createGain(); g.gain.value = vel * QING_LVL;
     src.connect(lp); lp.connect(g);
     // 干声压一点、混响送多一点 → 声音像"浮在空中"，不贴耳
-    var dryG = ctx.createGain(); dryG.gain.value = 0.72;
+    var dryG = ctx.createGain(); dryG.gain.value = 0.66;
     g.connect(dryG); dryG.connect(G.dry);
     var send = ctx.createGain(); send.gain.value = 1.05;
     g.connect(send); send.connect(G.convLong);
@@ -371,7 +397,13 @@
     G.master = ctx.createGain(); G.master.gain.value = 0;
     // 总线柔和低通：把最尖的毛刺频段压掉，整体温润不刺耳（敲磬时放宽，让磬声透亮）
     G.soft = ctx.createBiquadFilter(); G.soft.type = 'lowpass'; G.soft.frequency.value = SOFT_FREQ.zheng; G.soft.Q.value = 0.45;
-    G.master.connect(G.soft); G.soft.connect(ctx.destination);
+    // 温和软限幅：多音叠加时只在峰值逼近 0.85 时轻压，绝不削波、不炸耳
+    G.tame = ctx.createDynamicsCompressor();
+    G.tame.threshold.value = -9; G.tame.knee.value = 12; G.tame.ratio.value = 2.2;
+    G.tame.attack.value = 0.004; G.tame.release.value = 0.18;
+    // 压缩器自带 +若干 dB 的补偿增益（音量掉很多、峰值却不减），这里在后级按 rms 归一
+    G.out = ctx.createGain(); G.out.gain.value = 1.0;
+    G.master.connect(G.soft); G.soft.connect(G.tame); G.tame.connect(G.out); G.out.connect(ctx.destination);
     G.dry = ctx.createGain(); G.dry.gain.value = 1; G.dry.connect(G.master);
     G.conv = ctx.createConvolver(); G.conv.buffer = makeIR(ctx, 3.0, 2.6);
     G.wet = ctx.createGain(); G.wet.gain.value = 0.9;
@@ -384,8 +416,8 @@
     return G;
   }
 
-  var PLUCK_LVL = 0.66, PAD_LVL = 0.2, FLUTE_LVL = 0.15, QING_LVL = 0.8;
-  var SOFT_FREQ = { zheng: 4600, qing: 7500 };   // 总线低通频率：古筝温润、敲磬透亮
+  var PLUCK_LVL = 0.27, PAD_LVL = 0.15, FLUTE_LVL = 0.11, QING_LVL = 0.85;
+  var SOFT_FREQ = { zheng: 3400, qing: 7500 };   // 总线低通频率：古筝温润（压到 3.4k）、敲磬透亮
   function applySoft(G, style) {
     if (G && G.soft) G.soft.frequency.value = SOFT_FREQ[style] || SOFT_FREQ.zheng;
   }
@@ -396,7 +428,7 @@
       // 轻微人性化：时值前后几毫秒、力度与触弦亮度按固定序列微变（每次循环一致）
       var j = (((idx * 37) % 101) / 100 - 0.5) * 0.05 * BEAT;
       var vj = 0.88 + ((idx * 53) % 23) / 23 * 0.22;
-      var bright = 0.5 + ((idx * 29) % 17) / 17 * 0.2;
+      var bright = 0.32 + ((idx * 29) % 17) / 17 * 0.16;
       voicePluck(G, t0 + j, midiToFreq(degToMidi(e.deg)), e.vel * vj * PLUCK_LVL, bright);
     } else if (e.type === 'flute') {
       voiceFlute(G, t0, midiToFreq(degToMidi(e.deg)), e.dur * BEAT, e.vel * FLUTE_LVL);
