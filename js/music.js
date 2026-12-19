@@ -3,9 +3,10 @@
  * 纯 Web Audio 程序化合成，不依赖任何外部音频文件，内置两种可切换的曲目：
  *   1) 古筝（zheng）：古筝 / 古琴式拨弦（Karplus-Strong 物理建模）+ 箫 + 合声铺底，
  *       D 宫五声音阶（D E F# A B），慢板 56 BPM，24 小节循环约 103 秒。
- *   2) 敲磬（qing）：寺观铜磬般的悠长磬声——成对失谐分音产生缓慢拍频"晃"声，
- *      软槌缓入起音（不刺耳），基音余韵 8 秒以上，稀疏一击一击，约 69 秒一循环。
- * 所有输出再经过一级柔和低通，整体温润不刺耳；默认音量 10%。
+ *   2) 敲磬（qing）：清亮空灵的铜磬声——高次非谐分音给足"金属光"（敲下瞬间亮、随后快速收掉），
+ *      成对失谐分音产生缓慢拍频"晃"声；软槌缓入起音（不刺耳），基音余韵 8 秒以上；
+ *      7 秒亮混响托出空灵感；音域上移到 D4~D5（偶尔落回 D3 垫底），稀疏一击一击，约 69 秒一循环。
+ * 所有输出再经过一级总线低通（古筝 4.6kHz / 敲磬 7.5kHz），温润不刺耳；默认音量 10%。
  */
 (function (root) {
   'use strict';
@@ -70,11 +71,11 @@
     [80, 21, [38, 45, 50], 0.5]
   ];
 
-  // 敲磬：[拍, MIDI 音高, 力度]  D3(50) 主磬，A3(57) 应答，E3(52)/F#3(54)/D4(62) 轻点
-  // 每 6~7 拍一击（约 5.4~7.5 秒），每击余韵 8 秒上下，余音互相叠映、不断不挤
+  // 敲磬：[拍, MIDI 音高, 力度]  音域上移到 D4 为主：D4(62) 主磬，A4(69) 应答，E4(64)/F#4(66)/D5(74) 轻点，
+  // 偶尔落回 D3(50) 垫底；多取五度、八度这些"空"的音程。每 6~7 拍一击（约 6.4~7.5 秒）
   var QING = [
-    [0, 50, 0.92], [7, 57, 0.6], [14, 50, 0.76], [21, 52, 0.5], [27, 57, 0.66],
-    [34, 50, 0.84], [40, 54, 0.5], [46, 57, 0.62], [52, 62, 0.46], [58, 50, 0.8]
+    [0, 62, 0.86], [6, 69, 0.6], [13, 62, 0.72], [19, 64, 0.5], [25, 69, 0.64],
+    [32, 50, 0.66], [38, 66, 0.52], [44, 69, 0.6], [50, 74, 0.5], [57, 62, 0.7]
   ];
 
   var EV = (function () {
@@ -105,10 +106,11 @@
     return buf;
   }
 
-  // 混响脉冲：指数衰减的低通噪声，左右声道去相关
-  function makeIR(ctx, seconds, decay) {
+  // 混响脉冲：指数衰减的低通噪声，左右声道去相关；bright 越大高频保留越多（0.42 偏暖，0.8 偏亮）
+  function makeIR(ctx, seconds, decay, bright) {
     var sr = ctx.sampleRate, len = Math.floor(sr * seconds);
     var buf = ctx.createBuffer(2, len, sr);
+    var k = bright == null ? 0.42 : bright;
     for (var ch = 0; ch < 2; ch++) {
       var d = buf.getChannelData(ch), s = 9871 + ch * 7919, lp = 0;
       for (var i = 0; i < len; i++) {
@@ -116,7 +118,7 @@
         var n = s / 2147483648 - 1;
         var t = i / len;
         var env = Math.pow(1 - t, decay) * Math.min(1, t * 60);
-        lp += 0.42 * (n - lp);
+        lp += k * (n - lp);
         d[i] = lp * env;
       }
     }
@@ -158,41 +160,47 @@
 
   /* ================= 铜磬建模 ================= */
   // 衰减常数：低音磬余韵更长（D3 ≈ 2.6s，约 9 秒后仍余 4%，悠长但不拖沓）
-  function bowlTau(freq) { return 2.9 * Math.pow(146.83 / freq, 0.35); }
+  function bowlTau(freq) { return 3.05 * Math.pow(146.83 / freq, 0.3); }
   function bowlDur(freq) { return Math.min(15, bowlTau(freq) * 4.1 + 0.5); }
 
+  // 磬体音色参数：非谐分音列（磬体振动模态，不是整数倍 → 金属的"空灵感"而非普通和声）
+  // 高次分音给足亮度，但衰减更快：敲下瞬间清亮有光泽，随后只剩悠长的基音与低次泛音
+  var BOWL_RATIOS = [1, 2.0, 2.76, 4.07, 5.43, 6.8, 8.9];
+  var BOWL_AMPS = [1, 0.44, 0.34, 0.24, 0.16, 0.10, 0.06];
+  var BOWL_BEATS = [0.45, 0.8, 0.62, 1.05, 0.78, 1.35, 1.8];
+  var BOWL_TAUS = [1, 0.62, 0.5, 0.4, 0.32, 0.25, 0.2];
+  var BOWL_ATTACK = 0.016;            // 起音时间（软槌缓入，清亮但不刺）
+  var BOWL_SR = 32000;                // 磬声合成采样率：泛音到 6.8kHz 以下，32k 足够（播放时自动重采样）
+  var BOWL_THUD = 0.028;              // 槌头触感的闷响比例（只要一点点，别发闷）
+
   // 逐样本离线合成一记磬声（结果缓存成 AudioBuffer，运行时直接播放）：
-  //   - 非谐分音列 [1, 2.0, 2.72, 4.1, 5.4]：磬体振动的泛音结构；高次分音幅度小、衰减快
-  //   - 每个分音用一对相差 0.5~1.1Hz 的正弦叠加 → 缓慢的强弱起伏（铜磬特有的"晃"声）
-  //   - 起音 22ms 缓入（软槌），不出现尖锐的敲击瞬态；另叠一记很轻的低频闷响模拟槌触磬体
-  //   - 全部为低频泛音（< 1.6kHz）且经过低通，绝不刺耳
-  var BOWL_SR = 20000;                // 磬声合成采样率：泛音都在 2kHz 以下，20k 足够且合成快 2.4 倍（播放时自动重采样）
+  //   - 8 个非谐分音；每个分音用一对相差 0.45~2.2Hz 的正弦叠加 → 缓慢的强弱起伏（铜磬的"晃"）与高频闪烁
+  //   - 起音 16ms 缓入（软槌），不出现尖锐的敲击瞬态；只叠一丁点低频闷响模拟槌触磬体
+  //   - 高次分音只合成到衰减到 -60dB 为止（省时间），基音保持完整余韵
   function bowlBuffer(ctx, freq, dur, seed) {
     var sr = BOWL_SR;
     var len = Math.max(1, Math.floor(sr * dur));
     var buf = ctx.createBuffer(1, len, sr);
     var out = buf.getChannelData(0);
-    var ratios = [1, 2.0, 2.72, 4.1, 5.4];
-    var amps = [1, 0.26, 0.11, 0.05, 0.022];
-    var beats = [0.45, 0.8, 0.6, 0.95, 0.5];
-    var taus = [1, 0.55, 0.38, 0.24, 0.16];
     // 一对分音的幅度比 0.8 : 0.2 → 拍频只让响度起伏约 ±45%，是"悠长的晃"而不是忽大忽小
     var tau0 = bowlTau(freq);
     var s = ((seed || 1) * 2654435761) >>> 0 || 12345;
     function rnd() { s = (s * 1664525 + 1013904223) >>> 0; return s / 2147483648 - 1; }
-    var attackK = Math.exp(-1 / (0.03 * sr));
+    var attackK = Math.exp(-1 / (BOWL_ATTACK * sr));
     var pk = 0;
-    for (var p = 0; p < ratios.length; p++) {
-      var f1 = freq * ratios[p];
-      if (f1 > 3000) break;
-      var w1 = 2 * Math.PI * f1 / sr, w2 = 2 * Math.PI * (f1 + beats[p]) / sr;
+    for (var p = 0; p < BOWL_RATIOS.length; p++) {
+      var f1 = freq * BOWL_RATIOS[p];
+      if (f1 > 6800) break;
+      var pTau = tau0 * BOWL_TAUS[p];
+      var nLen = Math.min(len, Math.max(64, Math.round(pTau * 7 * sr)));
+      var w1 = 2 * Math.PI * f1 / sr, w2 = 2 * Math.PI * (f1 + BOWL_BEATS[p]) / sr;
       var cw1 = Math.cos(w1), sw1 = Math.sin(w1), cw2 = Math.cos(w2), sw2 = Math.sin(w2);
       var ph = rnd() * Math.PI * 2;
       var s1 = Math.sin(ph), c1 = Math.cos(ph);
       var s2 = Math.sin(ph + 0.6), c2 = Math.cos(ph + 0.6);
-      var a = amps[p] * 0.8, a2 = amps[p] * 0.2, dec = Math.exp(-1 / (tau0 * taus[p] * sr));
+      var a = BOWL_AMPS[p] * 0.8, a2 = BOWL_AMPS[p] * 0.2, dec = Math.exp(-1 / (pTau * sr));
       var decV = 1, attV = 1;
-      for (var n = 0; n < len; n++) {
+      for (var n = 0; n < nLen; n++) {
         var v = (a * s1 + a2 * s2) * (1 - attV) * decV;
         out[n] += v;
         if (v > pk) pk = v; else if (-v > pk) pk = -v;
@@ -213,7 +221,7 @@
       if (tv > tpk) tpk = tv; else if (-tv > tpk) tpk = -tv;
       thudV *= thudK;
     }
-    var tscale = 0.07 / (tpk || 1);
+    var tscale = BOWL_THUD / (tpk || 1);
     for (n2 = 0; n2 < len; n2++) out[n2] += thud[n2] * tscale;
     // 归一到 0.9，尾部淡出
     var mx = 0;
@@ -319,7 +327,7 @@
     osc.stop(end); o2.stop(end); lfo.stop(end); ns.stop(end);
   }
 
-  // 磬：缓存好的磬声缓冲 → 低通 → 声部增益 → 干声 + 长混响
+  // 磬：缓存好的磬声缓冲 → 柔和低通（放到 5.2kHz，保住高频光泽）→ 声部增益 → 干声 + 亮长混响
   function voiceQing(G, t, midi, vel) {
     var ctx = G.ctx;
     var key = 'q' + midi;
@@ -330,11 +338,14 @@
       G.bowls[key] = buf;
     }
     var src = ctx.createBufferSource(); src.buffer = buf;
-    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1700; lp.Q.value = 0.35;
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200; lp.Q.value = 0.4;
     var g = ctx.createGain(); g.gain.value = vel * QING_LVL;
     src.connect(lp); lp.connect(g);
-    var send = ctx.createGain(); send.gain.value = 0.85;
-    g.connect(G.dry); g.connect(send); send.connect(G.convLong);
+    // 干声压一点、混响送多一点 → 声音像"浮在空中"，不贴耳
+    var dryG = ctx.createGain(); dryG.gain.value = 0.72;
+    g.connect(dryG); dryG.connect(G.dry);
+    var send = ctx.createGain(); send.gain.value = 1.05;
+    g.connect(send); send.connect(G.convLong);
     addVoice(G, g);
     src.start(t);
   }
@@ -358,22 +369,26 @@
   function createEngine(ctx) {
     var G = { ctx: ctx, plucks: {}, bowls: {}, voices: [] };
     G.master = ctx.createGain(); G.master.gain.value = 0;
-    // 总线柔和低通：把最尖的毛刺频段压掉，整体温润不刺耳
-    G.soft = ctx.createBiquadFilter(); G.soft.type = 'lowpass'; G.soft.frequency.value = 4600; G.soft.Q.value = 0.45;
+    // 总线柔和低通：把最尖的毛刺频段压掉，整体温润不刺耳（敲磬时放宽，让磬声透亮）
+    G.soft = ctx.createBiquadFilter(); G.soft.type = 'lowpass'; G.soft.frequency.value = SOFT_FREQ.zheng; G.soft.Q.value = 0.45;
     G.master.connect(G.soft); G.soft.connect(ctx.destination);
     G.dry = ctx.createGain(); G.dry.gain.value = 1; G.dry.connect(G.master);
     G.conv = ctx.createConvolver(); G.conv.buffer = makeIR(ctx, 3.0, 2.6);
     G.wet = ctx.createGain(); G.wet.gain.value = 0.9;
     G.conv.connect(G.wet); G.wet.connect(G.master);
-    // 磬声专用长混响（5.5s）：余韵更悠远
-    G.convLong = ctx.createConvolver(); G.convLong.buffer = makeIR(ctx, 5.5, 2.1);
-    G.wetLong = ctx.createGain(); G.wetLong.gain.value = 0.8;
+    // 磬声专用长混响（7s、偏亮）：余韵悠远、高频也留得住，托出"空灵"的空间感
+    G.convLong = ctx.createConvolver(); G.convLong.buffer = makeIR(ctx, 7.0, 1.65, 0.8);
+    G.wetLong = ctx.createGain(); G.wetLong.gain.value = 0.95;
     G.convLong.connect(G.wetLong); G.wetLong.connect(G.master);
     G.noise = makeNoise(ctx, 3.0);
     return G;
   }
 
-  var PLUCK_LVL = 0.66, PAD_LVL = 0.2, FLUTE_LVL = 0.15, QING_LVL = 0.85;
+  var PLUCK_LVL = 0.66, PAD_LVL = 0.2, FLUTE_LVL = 0.15, QING_LVL = 0.8;
+  var SOFT_FREQ = { zheng: 4600, qing: 7500 };   // 总线低通频率：古筝温润、敲磬透亮
+  function applySoft(G, style) {
+    if (G && G.soft) G.soft.frequency.value = SOFT_FREQ[style] || SOFT_FREQ.zheng;
+  }
 
   function fire(G, e, baseT, idx) {
     var t0 = baseT + e.t * BEAT;
@@ -441,6 +456,7 @@
     var ctx = ensureCtx(); if (!ctx) return false;
     if (live.playing) return true;
     if (!live.G) { live.G = createEngine(ctx); startAmbience(live.G); }
+    applySoft(live.G, live.style);
     if (live.style === 'qing') prewarmBowls(live.G, true);
     live.playing = true;
     live.started = false;
@@ -492,6 +508,7 @@
     if (!STYLES[name]) return false;
     if (live.style === name) return true;
     live.style = name;
+    if (live.G) applySoft(live.G, name);
     if (live.playing && live.G) {
       silenceVoices(live.G, 0.3);
       if (name === 'qing') prewarmBowls(live.G, true);
@@ -528,6 +545,7 @@
     var OAC = root.OfflineAudioContext || root.webkitOfflineAudioContext;
     var oc = new OAC(2, Math.ceil(sr * seconds), sr);
     var G = createEngine(oc); startAmbience(G);
+    applySoft(G, style);
     if (style === 'qing') prewarmBowls(G);
     G.master.gain.setValueAtTime(0.0001, 0);
     G.master.gain.linearRampToValueAtTime(vol, 1.6);
