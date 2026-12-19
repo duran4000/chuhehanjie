@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>楚河汉界 · 3D 中国象棋</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <div id="stage"><canvas id="gl"></canvas></div>
+
+  <!-- 顶栏 -->
+  <header id="topbar">
+    <div class="brand">
+      <span class="seal">象</span>
+      <div class="brand-txt"><strong>楚河汉界</strong><small>3D 中国象棋 · 对弈 · 打谱 · 教练</small></div>
+    </div>
+    <div id="modeTag" class="mode-tag">主菜单</div>
+    <div class="top-actions">
+      <button class="tbtn" id="btnMoves" title="棋谱">棋谱</button>
+      <button class="tbtn" id="btnUndo" title="悔棋 (U)">悔棋</button>
+      <button class="tbtn toggle" id="btnCoach" title="教练模式">教练</button>
+      <span class="music-ctl">
+        <button class="tbtn toggle" id="btnMusic" title="背景配乐 (M)">配乐</button>
+        <button class="tbtn track-btn" id="btnTrack" title="切换曲目 (T)：古筝 / 敲磬">古筝</button>
+        <div class="music-vol">
+          <input type="range" id="musicVol" min="0" max="100" value="10" title="配乐音量" aria-label="配乐音量">
+          <span id="musicVolVal">10%</span>
+        </div>
+        <button class="tbtn music-opts" id="btnMusicOpts" title="曲目选择" aria-label="曲目选择">▾</button>
+        <div class="music-menu" id="musicMenu" hidden>
+          <div class="mm-title">配乐曲目</div>
+          <button data-style="zheng" class="on"><b>古筝</b><small>古筝 + 箫 + 合声 · 慢板五声</small></button>
+          <button data-style="qing"><b>敲磬</b><small>铜磬悠长 · 一击一余韵</small></button>
+        </div>
+      </span>
+      <button class="tbtn toggle" id="btnSound" title="音效">音效</button>
+      <button class="tbtn" id="btnView" title="切换视角 (V)">视角</button>
+      <button class="tbtn" id="btnMenu" title="返回主菜单">主菜单</button>
+    </div>
+  </header>
+
+  <!-- 左侧：棋谱 / 对局记录 -->
+  <aside id="leftPanel" class="panel">
+    <section class="card" id="recCard">
+      <div class="card-head"><span class="card-title">棋谱简介</span><span class="badge" id="recResult"></span></div>
+      <div class="rec-title" id="recTitle">—</div>
+      <div class="rec-meta" id="recMeta"></div>
+      <div class="rec-intro" id="recIntro"></div>
+      <div class="rec-points" id="recPoints"></div>
+    </section>
+
+    <section class="card grow" id="movesCard">
+      <div class="card-head"><span class="card-title">着法记录</span><span class="card-sub" id="openingTag"></span></div>
+      <div class="moves-head"><span>回合</span><span>红方</span><span>黑方</span></div>
+      <div class="moves-list" id="movesList"></div>
+    </section>
+  </aside>
+
+  <!-- 右侧：对局信息 + 教练 -->
+  <aside id="rightPanel" class="panel">
+    <section class="card" id="playersCard">
+      <div class="player-row black" id="rowBlack">
+        <span class="pdisk black">将</span>
+        <div class="pinfo"><strong id="nameBlack">黑方</strong><small id="subBlack">后手</small></div>
+        <span class="turn-dot" id="dotBlack"></span>
+      </div>
+      <div class="vs-line"><span id="moveCounter">第 0 回合</span></div>
+      <div class="player-row red" id="rowRed">
+        <span class="pdisk red">帅</span>
+        <div class="pinfo"><strong id="nameRed">红方</strong><small id="subRed">先手</small></div>
+        <span class="turn-dot" id="dotRed"></span>
+      </div>
+      <div class="status-line" id="statusLine">等待开局</div>
+    </section>
+
+    <section class="card grow" id="recMoveCard" hidden>
+      <div class="card-head"><span class="card-title">本步讲解</span><span class="badge gold" id="recStepNo"></span></div>
+      <div class="rec-move-cn" id="recMoveCn"></div>
+      <div class="rec-comment" id="recComment"></div>
+      <div class="rec-nav-row">
+        <button class="sbtn" id="recPrev">◀ 上一步</button>
+        <button class="sbtn primary" id="recPlay">▶ 自动播放</button>
+        <button class="sbtn" id="recNext">下一步 ▶</button>
+      </div>
+      <div class="rec-speed-row">
+        <span>速度</span>
+        <div class="seg" id="speedSeg">
+          <button data-speed="0.6">0.6×</button><button data-speed="1" class="on">1×</button><button data-speed="1.6">1.6×</button><button data-speed="2.4">2.4×</button>
+        </div>
+      </div>
+      <div class="rec-slider-row"><input type="range" id="recSlider" min="0" max="1" value="0"><span id="recProg">0 / 0</span></div>
+      <div class="rec-drill">
+        <button class="sbtn wide" id="recDrillAI">从此局面 · 人机演练</button>
+        <button class="sbtn wide" id="recDrillPvP">从此局面 · 双人演练</button>
+      </div>
+    </section>
+
+    <section class="card grow" id="coachCard" hidden>
+      <div class="card-head"><span class="card-title"><i class="dot"></i>教练模式</span><span class="card-sub" id="coachEngine">引擎就绪</span></div>
+      <div class="eval-wrap">
+        <div class="eval-bar"><div class="eval-fill" id="evalFill"></div><div class="eval-mid"></div></div>
+        <div class="eval-row"><span class="red-l">红</span><span id="evalText">双方均势</span><span class="blk-r">黑</span></div>
+      </div>
+      <div class="coach-body" id="coachBody">
+        <div class="coach-empty">走一步棋，教练会告诉你这步走得怎么样、更好的选择是什么。<br>需要帮助时点下方「提示最佳着」。</div>
+      </div>
+      <div class="coach-actions">
+        <button class="sbtn primary wide" id="btnHint">💡 提示最佳着</button>
+      </div>
+    </section>
+  </aside>
+
+  <!-- 底部：打谱控制 / 状态 -->
+  <footer id="bottombar">
+    <div class="bb-left" id="bbLeft"></div>
+    <div class="bb-center" id="bbCenter"></div>
+    <div class="bb-right" id="bbRight"></div>
+  </footer>
+
+  <!-- 主菜单 -->
+  <div id="menuOverlay">
+    <div class="menu-box">
+      <div class="menu-head">
+        <div class="menu-seal">楚河<span>汉界</span></div>
+        <p class="menu-sub">三维中国象棋 · 实战对弈 · 名局打谱 · 教练陪练</p>
+      </div>
+      <div class="menu-grid">
+        <button class="menu-card" id="mPvP">
+          <div class="mc-ico">⚔</div>
+          <div class="mc-t">双人对弈</div>
+          <div class="mc-d">同屏轮流走子，适合与朋友切磋</div>
+        </button>
+        <button class="menu-card" id="mPvE">
+          <div class="mc-ico">🤖</div>
+          <div class="mc-t">人机对战</div>
+          <div class="mc-d">挑战电脑，可选执红/执黑与四档难度</div>
+        </button>
+        <button class="menu-card" id="mRecord">
+          <div class="mc-ico">📜</div>
+          <div class="mc-t">名局打谱</div>
+          <div class="mc-d">《橘中秘》弃马十三着与大师名局，自动重放 + 讲解</div>
+        </button>
+      </div>
+
+      <div class="menu-setup" id="pveSetup" hidden>
+        <div class="setup-row">
+          <label>执子</label>
+          <div class="seg big" id="sideSeg">
+            <button data-side="r" class="on">执红先行</button><button data-side="b">执黑后行</button>
+          </div>
+        </div>
+        <div class="setup-row">
+          <label>难度</label>
+          <div class="seg big" id="levelSeg">
+            <button data-level="easy">入门</button><button data-level="normal" class="on">业余</button><button data-level="hard">高手</button><button data-level="master">大师</button>
+          </div>
+        </div>
+        <div class="setup-row">
+          <label>教练</label>
+          <div class="seg big" id="coachSeg">
+            <button data-coach="on" class="on">开启 · 每步点评与提示</button><button data-coach="off">关闭</button>
+          </div>
+        </div>
+        <div class="setup-start"><button class="sbtn primary big" id="mStartPvE">开始对局</button></div>
+      </div>
+
+      <div class="menu-setup" id="recordSetup" hidden>
+        <div class="rec-pick" id="recPick"></div>
+      </div>
+
+      <div class="menu-foot">
+        <span>拖拽旋转视角 · 滚轮缩放 · 点击棋子走子</span>
+        <span>快捷键：U 悔棋 · V 视角 · H 提示 · M 配乐 · T 换曲 · ←/→ 打谱 · 空格 播放</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 终局弹层 -->
+  <div id="resultModal" hidden>
+    <div class="result-box">
+      <div class="result-seal" id="resultSeal">胜</div>
+      <div class="result-title" id="resultTitle">红方胜</div>
+      <div class="result-text" id="resultText"></div>
+      <div class="result-actions">
+        <button class="sbtn" id="resReview">复盘查看</button>
+        <button class="sbtn primary" id="resAgain">再来一局</button>
+        <button class="sbtn" id="resMenu">返回主菜单</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/records.js"></script>
+<script src="js/scene3d.js"></script>
+<script src="js/music.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
