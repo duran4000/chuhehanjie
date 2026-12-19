@@ -3,7 +3,8 @@ tools/_udata_*/
 tools/_*.mjs
 tools/_*.py
 tools/_*.js
-shots/_*.png
+# 实测截图体积大（约 30MB），只留在本地，不进仓库
+shots/
 .DS_Store
 Thumbs.db
 node_modules/

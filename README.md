@@ -17,7 +17,7 @@ chuhehanjie/
 │  ├─ music.js           背景配乐：Web Audio 程序化合成的两种曲目（古筝 / 敲磬）
 │  └─ app.js             界面与业务逻辑（对局、打谱、教练、悔棋、终局）
 ├─ tools/                自测与自动化脚本（Node）
-└─ shots/                实测截图
+└─ shots/                实测截图（本地生成，约 30MB，未入库）
 ```
 
 ## 玩法
