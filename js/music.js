@@ -13,7 +13,7 @@
 
   var BPM = 56, BEAT = 60 / BPM;
   var LOOP_BEATS = 96;                 // 古筝：24 小节 × 4 拍
-  var QING_BEATS = 64;                 // 敲磬：64 拍 ≈ 68.6 秒
+  var QING_BEATS = 68;                 // 敲磬：68 拍 ≈ 72.9 秒，每 8.5 拍一击（约 9.1 秒）
   var BASE_MIDI = 62;                  // D4 记为 0 度
   var PENTA = [0, 2, 4, 7, 9];
   function degToMidi(deg) {
@@ -71,21 +71,20 @@
     [80, 21, [38, 45, 50], 0.5]
   ];
 
-  // 敲磬：[拍, MIDI 音高, 力度]  音域上移到 D4 为主：D4(62) 主磬，A4(69) 应答，E4(64)/F#4(66)/D5(74) 轻点，
-  // 偶尔落回 D3(50) 垫底；多取五度、八度这些"空"的音程。每 4~5 拍一击（约 4.3~5.4 秒），余音互相叠着走
+  // 敲磬：[拍, MIDI 音高, 力度]  D4(62) 主磬，A4(69) 应答，D3(50) 低磬，E4(64) 轻点；
+  // 每 8.5 拍一击（约 9.1 秒）：一击的余韵在下一击落下前恰好散尽，一击一静、不叠不抢
   var QING = [
-    [0, 62, 0.86], [5, 69, 0.6], [10, 62, 0.74], [15, 64, 0.7], [20, 69, 0.64],
-    [25, 50, 0.72], [30, 66, 0.6], [35, 69, 0.62], [40, 74, 0.56], [45, 62, 0.76],
-    [49, 69, 0.56], [54, 64, 0.6], [59, 62, 0.64], [62, 69, 0.52]
+    [0, 62, 0.86], [8.5, 69, 0.62], [17, 62, 0.76], [25.5, 50, 0.74],
+    [34, 69, 0.66], [42.5, 64, 0.64], [51, 62, 0.78], [59.5, 69, 0.6]
   ];
   // 低音底铺：[拍, 时值, [midi...], 力度]  持续的低音长音给磬声垫一层"绵密"的底：
   // D2(38) 基座 + A1(33) 极低衬底 + A2(45) 五度 + D3(50) 八度，四声部叠成厚密的和声毯，
-  // 每段 21 拍、相邻两段交叠 5 拍（约 5.4 秒）慢起慢收，循环处也连成一片不断
+  // 每段 22 拍（比 17 拍间距多 5 拍）、相邻两段交叠 5 拍慢起慢收，循环处也连成一片不断
   var QING_DRONE = [
-    [0, 21, [33, 38, 45, 50], 0.95],
-    [16, 21, [38, 45, 50, 57], 0.9],
-    [32, 21, [33, 38, 45, 50], 0.95],
-    [48, 21, [38, 45, 50, 57], 0.9]
+    [0, 22, [33, 38, 45, 50], 0.95],
+    [17, 22, [38, 45, 50, 57], 0.9],
+    [34, 22, [33, 38, 45, 50], 0.95],
+    [51, 22, [38, 45, 50, 57], 0.9]
   ];
 
   var EV = (function () {
@@ -199,17 +198,17 @@
   }
 
   /* ================= 铜磬建模 ================= */
-  // 衰减常数：低音磬余韵更长；比上一版再拉长约 40%（D4 约 5.2s，-30dB 约 15 秒），
-  // 15 秒后仍有余音，配合击拍叠着走 → 延绵不绝、收得更缓
-  function bowlTau(freq) { return 6.3 * Math.pow(146.83 / freq, 0.3); }
-  function bowlDur(freq) { return Math.min(36, bowlTau(freq) * 5.2 + 0.5); }
+  // 余韵长度对齐击拍间隔（约 9.1 秒）：衰减慢（D4 常数约 2.9s，够"缓"），
+  // 但缓冲只留 9.3 秒、最后 3 秒余弦收尽 → 下一击落下时上一击已基本完全消失，一击不叠一击
+  function bowlTau(freq) { return 3.6 * Math.pow(146.83 / freq, 0.3); }
+  function bowlDur(freq) { return 9.3; }
 
   // 磬体音色参数：非谐分音列（磬体振动模态，不是整数倍 → 金属的"空灵感"而非普通和声）
   // 高次分音给足亮度，但衰减更快：敲下瞬间清亮有光泽，随后只剩悠长的基音与低次泛音
   var BOWL_RATIOS = [1, 2.0, 2.76, 4.07, 5.43, 6.8, 8.9];
   var BOWL_AMPS = [1, 0.44, 0.34, 0.24, 0.16, 0.10, 0.06];
   var BOWL_BEATS = [0.45, 0.8, 0.62, 1.05, 0.78, 1.35, 1.8];
-  var BOWL_TAUS = [1, 0.66, 0.56, 0.48, 0.4, 0.34, 0.28];
+  var BOWL_TAUS = [1, 0.7, 0.6, 0.5, 0.42, 0.35, 0.3];
   var BOWL_ATTACK = 0.016;            // 起音时间（软槌缓入，清亮但不刺）
   var BOWL_SR = 24000;                // 磬声合成采样率：泛音到 6.8kHz 以下，24k 足够（播放时自动重采样）
   var BOWL_THUD = 0.028;              // 槌头触感的闷响比例（只要一点点，别发闷）
@@ -290,7 +289,7 @@
       for (n2 = 0; n2 < len; n2++) { var av = out[n2] < 0 ? -out[n2] : out[n2]; if (av > mx) mx = av; }
       var k2 = 0.9 / (mx || 1);
       for (n2 = 0; n2 < len; n2++) out[n2] *= k2;
-      var fade = Math.min(len, Math.floor(sr * 4.0));
+      var fade = Math.min(len, Math.floor(sr * 3.0));
       for (var q = 0; q < fade; q++) { var tt = q / fade; out[len - 1 - q] *= tt * tt * (3 - 2 * tt); }
       return buf;
     }
@@ -455,9 +454,9 @@
     var g = ctx.createGain(); g.gain.value = vel * QING_LVL;
     src.connect(lp); lp.connect(g);
     // 干声压一点、混响送多一点 → 声音像"浮在空中"，不贴耳
-    var dryG = ctx.createGain(); dryG.gain.value = 0.5;
+    var dryG = ctx.createGain(); dryG.gain.value = 0.68;
     g.connect(dryG); dryG.connect(G.dry);
-    var send = ctx.createGain(); send.gain.value = 1.32;
+    var send = ctx.createGain(); send.gain.value = 1.05;
     g.connect(send); send.connect(G.convLong);
     addVoice(G, g);
     src.start(t);
@@ -495,9 +494,9 @@
     G.conv = ctx.createConvolver(); G.conv.buffer = makeIR(ctx, 3.0, 2.6);
     G.wet = ctx.createGain(); G.wet.gain.value = 0.9;
     G.conv.connect(G.wet); G.wet.connect(G.master);
-    // 磬声专用长混响（14s、偏亮、衰减更缓）：余韵悠远、高频也留得住，托出"空灵"且延绵不绝
-    G.convLong = ctx.createConvolver(); G.convLong.buffer = makeIR(ctx, 14.0, 1.15, 0.76);
-    G.wetLong = ctx.createGain(); G.wetLong.gain.value = 1.2;
+    // 磬声专用混响（5.5s、偏亮）：给声音空间感但不拖尾 —— 拍与拍之间要收干净
+    G.convLong = ctx.createConvolver(); G.convLong.buffer = makeIR(ctx, 5.5, 1.9, 0.76);
+    G.wetLong = ctx.createGain(); G.wetLong.gain.value = 0.95;
     G.convLong.connect(G.wetLong); G.wetLong.connect(G.master);
     G.noise = makeNoise(ctx, 3.0);
     // 一建好引擎就在后台把「敲磬」所有音高的磬声缓冲分片合成好，切过去时零等待
@@ -507,7 +506,7 @@
     return G;
   }
 
-  var PLUCK_LVL = 0.27, PAD_LVL = 0.15, FLUTE_LVL = 0.11, QING_LVL = 0.52, DRONE_LVL = 0.19;
+  var PLUCK_LVL = 0.27, PAD_LVL = 0.15, FLUTE_LVL = 0.11, QING_LVL = 0.92, DRONE_LVL = 0.15;
   // 总输出校准（相对 0.10 默认音量时的目标电平 ~0.011 rms），改声部后可微调这一处
   var QING_TRIM = 0.74, ZHENG_TRIM = 1.0;
   var SOFT_FREQ = { zheng: 3400, qing: 7500 };   // 总线低通频率：古筝温润（压到 3.4k）、敲磬透亮
